@@ -44,7 +44,7 @@
     ~/.jupyter/jupyter_notebook_config.py: jupyter/jupyter_notebook_config.py
     ~/.jupyter/jupyter_console_config.py: jupyter/jupyter_console_config.py
     ~/.jupyter/nbconfig/notebook.json: jupyter/nbconfig/notebook.json
-    ~/.jupyter/custom/custom.js: jupyter/custom/custom.js
+    ~/.jupyter/custom: jupyter/custom
     ~/.config/jupytext.toml: jupytext.toml
     ~/.config/karabiner/karabiner.json: karabiner.json
     ~/.virtualenvs/postactivate: virtualenvs/postactivate
