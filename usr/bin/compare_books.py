@@ -21,10 +21,11 @@ Requires Google Chrome and Playwright:
 
 Uses a persistent Chrome profile (~/.cache/bookcmp-chrome) so captcha clearance
 survives between runs. On each run it opens the search page for JustBooks, both
-Alibris sites and AwesomeBooks in separate tabs, plus a warm-up tab listing each
-site with its state; solve any challenges there and press "Search all shops" on
-that tab (no console needed). With --serve the warm-up and the results live on a
-local page instead. Pass --skip-warmup when clearance is still fresh. --isbn
+Alibris sites, AwesomeBooks and both eBay sites in separate tabs, plus a warm-up
+tab listing each site with its state; solve any challenges there and press
+"Search all shops" on that tab (no console needed). With --serve the warm-up and
+the results live on a local page instead. Pass --skip-warmup when clearance is
+still fresh. --isbn
 alone is enough, and so is --title; --author is optional. Dashes and spaces in
 the ISBN are optional.
 
@@ -61,6 +62,8 @@ WARMUP_SITES = [
     ("Alibris.com", "https://www.alibris.com/"),
     ("Alibris.co.uk", "https://www.alibris.co.uk/"),
     ("AwesomeBooks", "https://www.awesomebooks.com/"),
+    ("eBay.com", "https://www.ebay.com/"),
+    ("eBay.co.uk", "https://www.ebay.co.uk/"),
 ]
 # Sites behind Cloudflare, where no check on screen can still mean no clearance cookie.
 CLOUDFLARE_SITES = {"Alibris.com", "Alibris.co.uk", "AwesomeBooks"}
@@ -237,8 +240,16 @@ def money_text(amount: float, currency: str) -> str:
 CHALLENGE_TEXT_RE = re.compile(
     r"just a moment|checking your browser|verifying you are human|verify you are (a )?human"
     r"|attention required|enable javascript and cookies|are you a human|press and hold"
-    r"|cf-browser-verification|captcha|security check",
+    r"|cf-browser-verification|captcha|security check|pardon our interruption",
     re.I,
+)
+# eBay (Akamai) shows this to VPN and datacenter addresses. A normal ISP address
+# for the same country is accepted. The splash can be solved in Chrome; a hard
+# "Access Denied" from edgesuite cannot.
+EBAY_VPN_DENIED = (
+    "eBay error page: “Something went wrong on our end.” "
+    "A VPN exit address is rejected even when the same search works on a normal UK ISP. "
+    "Disconnect the VPN and run it again."
 )
 
 
@@ -247,13 +258,47 @@ def challenge_text(text: str) -> bool:
     return bool(CHALLENGE_TEXT_RE.search(text or ""))
 
 
+def ebay_block_kind(title: str, url: str = "", body: str = "") -> str:
+    """'' if this is not an eBay wall, 'challenge' if a person can clear it, 'denied' if the address is refused."""
+    blob = f"{title}\n{url}\n{(body or '')[:2500]}".lower()
+    if "errors.edgesuite.net" in blob or "akamaighost" in blob:
+        return "denied"
+    if "access denied" in blob and ("ebay" in blob or "edgesuite" in blob or "akamai" in blob):
+        return "denied"
+    # The page warm-up actually gets on a VPN: title "Error Page | eBay",
+    # body "SORRY Something went wrong on our end".
+    if "error page" in (title or "").lower() and "ebay" in blob:
+        return "denied"
+    if "something went wrong on our end" in blob:
+        return "denied"
+    if "pardon our interruption" in blob or "splashui/challenge" in blob:
+        return "challenge"
+    return ""
+
+
+def ebay_connection_denied(page) -> bool:
+    try:
+        title = page.title() or ""
+        url = page.url or ""
+    except Exception:
+        return False
+    body = ""
+    try:
+        body = page.evaluate("() => (document.body?.innerText || '').slice(0, 2500)") or ""
+    except Exception:
+        body = ""
+    return ebay_block_kind(title, url, body) == "denied"
+
+
 def page_looks_challenged(page) -> bool:
     """True when a bot check / captcha is likely still on screen (title alone is not enough)."""
     try:
-        if challenge_text(page.title()):
-            return True
+        url = page.url or ""
+        title = page.title() or ""
     except Exception:
-        pass
+        url, title = "", ""
+    if ebay_block_kind(title, url) == "challenge" or challenge_text(title):
+        return True
     try:
         return bool(
             page.evaluate(
@@ -263,7 +308,7 @@ def page_looks_challenged(page) -> bool:
                     '#challenge-form, #challenge-running, #challenge-stage, #cf-challenge-running, #px-captcha'
                   )) return true;
                   const text = ((document.title || '') + ' ' + (document.body?.innerText || '')).slice(0, 4000);
-                  if (/just a moment|checking your browser|verifying you are human|verify you are (a )?human|attention required|enable javascript and cookies|are you a human|press and hold/i.test(text))
+                  if (/just a moment|checking your browser|verifying you are human|verify you are (a )?human|attention required|enable javascript and cookies|are you a human|press and hold|pardon our interruption/i.test(text))
                     return true;
                   // A captcha widget on an otherwise short page is a check; the same widget on a
                   // full shop page is just a form and must not block the run.
@@ -309,7 +354,10 @@ def wait_out_challenge(page, timeout: float = CHALLENGE_WAIT_S) -> None:
             page.wait_for_timeout(1000)
             continue
         page.wait_for_timeout(1000)
-    raise TimeoutError(f"Bot check on {host} did not clear in time.")
+    extra = ""
+    if "ebay" in host:
+        extra = " eBay shows this for VPN and datacenter addresses; a normal ISP connection is accepted."
+    raise TimeoutError(f"Bot check on {host} did not clear in time.{extra}")
 
 
 def wait_ready(page, predicate, timeout: float = 40) -> None:
@@ -324,6 +372,8 @@ def wait_ready(page, predicate, timeout: float = 40) -> None:
             wait_out_challenge(page)
             deadline = time.time() + timeout
             continue
+        if ebay_connection_denied(page):
+            raise RuntimeError(EBAY_VPN_DENIED)
         if predicate():
             return
         page.wait_for_timeout(400)
@@ -648,6 +698,8 @@ def warmup_state(tab, clearance: bool | None = None) -> tuple[str, str]:
         return "closed", ""
     if page_looks_challenged(tab):
         return "check", ""
+    if ebay_connection_denied(tab):
+        return "failed", "eBay error page (“Something went wrong”). Disconnect the VPN and run again."
     if not title:
         return "loading", ""
     try:
@@ -738,6 +790,27 @@ def confirm_in_browser(context):
         return sites
 
     return confirm
+
+
+def warmup_probes(
+    author: str,
+    title: str,
+    year: int | None,
+    isbn: str | None,
+    language: str,
+    ship_to: str,
+) -> dict[str, str]:
+    """The URLs warm-up should open: the searches themselves, including both eBay sites."""
+    ship = str(ship_to or "BOTH").upper()
+    destination = "GB" if ship == "BOTH" else ship
+    return {
+        "JustBooks": justbooks_search_url(author, title, year, isbn, language, destination),
+        "Alibris.com": alibris_search_url("alibris.com", author, title, year, isbn),
+        "Alibris.co.uk": alibris_search_url("alibris.co.uk", author, title, year, isbn),
+        "AwesomeBooks": awesomebooks_search_url(author, title, year, isbn),
+        "eBay.com": ebay_search_url("ebay.com", author, title, "1", "10001", year, isbn),
+        "eBay.co.uk": ebay_search_url("ebay.co.uk", author, title, "3", "SW1A1AA", year, isbn),
+    }
 
 
 def warmup(page, probes: dict[str, str] | None = None, confirm=None) -> list[dict]:
@@ -1429,6 +1502,37 @@ def ebay_shipping(text: str) -> tuple[float, str] | None:
     return amount, currency
 
 
+def ebay_search_url(
+    domain: str,
+    author: str,
+    title: str,
+    fcid: str,
+    postal: str,
+    year: int | None = None,
+    isbn: str | None = None,
+) -> str:
+    if isbn:
+        query = isbn
+    else:
+        query = f"{title} {author}".strip()
+        if year is not None:
+            query = f"{query} {year}"
+    return (
+        f"https://www.{domain}/sch/i.html?"
+        + urllib.parse.urlencode(
+            {
+                "_nkw": query,
+                "_sop": "15",
+                "LH_BIN": "1",
+                "_sacat": "267",
+                "_ipg": "60",
+                "_fcid": fcid,
+                "_stpos": postal,
+            }
+        )
+    )
+
+
 def ebay_match(
     page,
     domain: str,
@@ -1448,20 +1552,7 @@ def ebay_match(
         query = f"{title} {author}".strip()
         if year is not None:
             query = f"{query} {year}"
-    search_url = (
-        f"https://www.{domain}/sch/i.html?"
-        + urllib.parse.urlencode(
-            {
-                "_nkw": query,
-                "_sop": "15",
-                "LH_BIN": "1",
-                "_sacat": "267",
-                "_ipg": "60",
-                "_fcid": fcid,
-                "_stpos": postal,
-            }
-        )
-    )
+    search_url = ebay_search_url(domain, author, title, fcid, postal, year, isbn)
     tokens = significant_tokens(title) or ([] if isbn else significant_tokens(query))
     try:
         goto(page, f"https://www.{domain}/")
@@ -1473,6 +1564,8 @@ def ebay_match(
             goto(page, search_url)
             page.wait_for_timeout(1500)
         cards = ebay_cards(page)
+        if not cards and ebay_connection_denied(page):
+            raise RuntimeError(EBAY_VPN_DENIED)
     except Exception as exc:
         return Match(label=label, search_url=search_url, error=str(exc))
 
@@ -2578,17 +2671,9 @@ class Searcher:
             eur_rate = self.eur_rate or rate
             eur_note = self.eur_note or rate_note
             if not query.get("skip_warmup"):
-                ship_to = str(query.get("ship_to") or "BOTH").upper()
                 warmup(
                     page,
-                    {
-                        "JustBooks": justbooks_search_url(
-                            author, title, year, isbn, language, "GB" if ship_to == "BOTH" else ship_to
-                        ),
-                        "Alibris.com": alibris_search_url("alibris.com", author, title, year, isbn),
-                        "Alibris.co.uk": alibris_search_url("alibris.co.uk", author, title, year, isbn),
-                        "AwesomeBooks": awesomebooks_search_url(author, title, year, isbn),
-                    },
+                    warmup_probes(author, title, year, isbn, language, query.get("ship_to") or "BOTH"),
                     confirm=self._confirm(job),
                 )
             shops = [
@@ -2896,7 +2981,7 @@ def main() -> None:
         "--skip-warmup",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="Skip opening JustBooks/Alibris/AwesomeBooks before searching (use when clearance is still fresh). "
+        help="Skip opening JustBooks, Alibris, AwesomeBooks and eBay before searching (use when clearance is still fresh). "
         "Use --no-skip-warmup to force the warmup tabs (default).",
     )
     parser.add_argument(
@@ -2949,19 +3034,9 @@ def main() -> None:
             page = context.pages[0] if context.pages else context.new_page()
             year = args.year
             if not args.skip_warmup:
-                # Warm up the URLs the search will really use: Cloudflare clears one
-                # URL at a time, so a home page without a check proves nothing.
-                warmup(
-                    page,
-                    {
-                        "JustBooks": justbooks_search_url(
-                            author, title, year, isbn, language, "GB" if args.ship_to == "both" else args.ship_to
-                        ),
-                        "Alibris.com": alibris_search_url("alibris.com", author, title, year, isbn),
-                        "Alibris.co.uk": alibris_search_url("alibris.co.uk", author, title, year, isbn),
-                        "AwesomeBooks": awesomebooks_search_url(author, title, year, isbn),
-                    },
-                )
+                # Warm up the URLs the search will really use, including both eBay
+                # searches, so a VPN block shows on the warm-up tab before searching.
+                warmup(page, warmup_probes(author, title, year, isbn, language, args.ship_to))
             if isbn:
                 print(f"ISBN: {isbn}", flush=True)
             if year is not None:
