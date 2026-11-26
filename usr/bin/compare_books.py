@@ -303,19 +303,20 @@ def page_looks_challenged(page) -> bool:
         return bool(
             page.evaluate(
                 """() => {
-                  if (window._cf_chl_opt) return true;
+                  const len = (document.body?.innerText || '').trim().length;
                   if (document.querySelector(
                     '#challenge-form, #challenge-running, #challenge-stage, #cf-challenge-running, #px-captcha'
                   )) return true;
                   const text = ((document.title || '') + ' ' + (document.body?.innerText || '')).slice(0, 4000);
                   if (/just a moment|checking your browser|verifying you are human|verify you are (a )?human|attention required|enable javascript and cookies|are you a human|press and hold|pardon our interruption/i.test(text))
                     return true;
-                  // A captcha widget on an otherwise short page is a check; the same widget on a
-                  // full shop page is just a form and must not block the run.
-                  const weak = !!document.querySelector(
+                  // Cloudflare leaves window._cf_chl_opt (and sometimes a turnstile iframe) on
+                  // cleared Alibris shop pages. Treat those as a check only while the page is
+                  // still a short interstitial.
+                  const weak = !!(window._cf_chl_opt || document.querySelector(
                     'iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[src*="captcha"], .cf-turnstile'
-                  );
-                  return weak && (document.body?.innerText || '').trim().length < 1500;
+                  ));
+                  return weak && len < 1500;
                 }"""
             )
         )
@@ -702,6 +703,8 @@ def warmup_state(tab, clearance: bool | None = None) -> tuple[str, str]:
         return "failed", "eBay error page (“Something went wrong”). Disconnect the VPN and run again."
     if not title:
         return "loading", ""
+    if re.search(r"server\s*error", title, re.I):
+        return "failed", "site returned a server error"
     try:
         if tab.evaluate("() => !!document.querySelector('#main-frame-error, .error-code')"):
             return "failed", "Chrome could not load it"
@@ -1640,15 +1643,14 @@ def awesomebooks_search_url(
     year: int | None = None,
     isbn: str | None = None,
 ) -> str:
+    # /search/advanced 500s on many real titles (hyphens, accents, …). Plain /search is stable.
     if isbn:
         query = isbn
     else:
         query = f"{author} {title}".strip()
         if year is not None:
             query = f"{query} {year}"
-    return "https://www.awesomebooks.com/search/advanced?" + urllib.parse.urlencode(
-        {"q": query, "sortBy": "price_asc"}
-    )
+    return "https://www.awesomebooks.com/search?" + urllib.parse.urlencode({"q": query})
 
 
 def awesomebooks_match(
@@ -1672,9 +1674,14 @@ def awesomebooks_match(
         goto(page, search_url)
         wait_ready(
             page,
-            lambda: page.locator("li.ais-Hits-item").count() > 0 or "result" in page.title().lower(),
+            lambda: (
+                page.locator(".product-item__body, li.ais-Hits-item").count() > 0
+                or "awesome books" in page.title().lower()
+            ),
             timeout=40,
         )
+        if re.search(r"server\s*error", page.title() or "", re.I):
+            raise RuntimeError("AwesomeBooks returned a server error.")
         page.wait_for_timeout(800)
         if "£" not in page.inner_text("body"):
             raise RuntimeError("AwesomeBooks did not show British pounds.")
@@ -1686,8 +1693,9 @@ def awesomebooks_match(
     for _ in range(5):
         payload = page.evaluate(
             """() => {
-              const items = [...document.querySelectorAll('li.ais-Hits-item')].map(li => ({
-                title: (li.querySelector('.product-item__title')?.innerText || '').trim(),
+              const roots = document.querySelectorAll('.product-item__body, li.ais-Hits-item');
+              const items = [...roots].map(li => ({
+                title: (li.querySelector('.product-item__title, .book_title')?.innerText || '').trim(),
                 href: li.querySelector('a[href*="/book/"]')?.href || '',
                 text: li.innerText.replace(/\\s+/g, ' ').trim(),
               }));
