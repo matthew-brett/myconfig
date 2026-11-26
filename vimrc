@@ -164,10 +164,7 @@ if has("gui_running")
         :set guifont=Menlo\ Regular:h15
     endif
 endif
-" Join all lines within paragraph
-" Modified from
-" http://stackoverflow.com/questions/5651454/vim-join-all-lines-in-paragraph
-nnoremap <silent> ,ll :%s/\(\S\)\n\(\S\)/\1 \2/<CR>:nohlsearch<CR>
+
 " Highlight non-ascii characters
 map ,uni :match Error /[\x7f-\xff]/<CR>
 map ,uni2 /[^ -~]<CR>
@@ -352,3 +349,14 @@ inoremap <silent> @@ <c-g>u<c-o>:call fzf#run({
                         \ 'sink*': function('<sid>bibtex_cite_sink_insert'),
                         \ 'up': '40%',
                         \ 'options': '--ansi --layout=reverse-list --multi --prompt "Cite> "'})<CR>
+
+" cargo install markdown-prose-hooks
+" Filter the whole buffer through the unwrapper
+command! -buffer MarkdownUnwrap %!unwrap-markdown-prose-rs -
+
+" Optional: visual-mode version (operates on the selected lines)
+command! -buffer -range MarkdownUnwrapRange <line1>,<line2>!unwrap-markdown-prose-rs -
+
+" Mappings
+nnoremap <buffer> <leader>ll :MarkdownUnwrap<CR>
+xnoremap <buffer> <leader>ll :MarkdownUnwrapRange<CR>
