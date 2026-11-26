@@ -1,0 +1,5 @@
+#!/bin/sh
+# Sync content only.  Don't do automatic worktree commits.
+git annex init
+git annex config --set annex.synconlyannex true
+git annex config --set annex.autocommit false
