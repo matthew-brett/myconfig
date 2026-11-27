@@ -4,3 +4,5 @@ tags
 .python-version
 
 **/.claude/.cc-writes/
+
+**/.claude/settings.local.json

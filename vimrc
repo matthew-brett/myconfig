@@ -350,13 +350,6 @@ inoremap <silent> @@ <c-g>u<c-o>:call fzf#run({
                         \ 'up': '40%',
                         \ 'options': '--ansi --layout=reverse-list --multi --prompt "Cite> "'})<CR>
 
-" cargo install markdown-prose-hooks
-" Filter the whole buffer through the unwrapper
-command! -buffer MarkdownUnwrap %!unwrap-markdown-prose-rs -
-
-" Optional: visual-mode version (operates on the selected lines)
-command! -buffer -range MarkdownUnwrapRange <line1>,<line2>!unwrap-markdown-prose-rs -
-
-" Mappings
-nnoremap <buffer> <leader>ll :MarkdownUnwrap<CR>
-xnoremap <buffer> <leader>ll :MarkdownUnwrapRange<CR>
+" vim-markdown-unwrap
+nmap <silent> <leader>ll <Plug>(markdown-unwrap)
+xmap <silent> <leader>ll <Plug>(markdown-unwrap)

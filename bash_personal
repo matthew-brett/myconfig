@@ -168,6 +168,11 @@ if type -t go > /dev/null; then
     PATH="$PATH:$(go env GOPATH)/bin"
 fi
 
+# Cargo config
+if type -t cargo > /dev/null; then
+    PATH="$PATH:${HOME}/.cargo/bin"
+fi
+
 
 # Always export PATH
 export PATH

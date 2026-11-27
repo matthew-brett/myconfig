@@ -112,3 +112,6 @@
 [submodule "vim/bundle/vim-socrates"]
 	path = vim/bundle/vim-socrates
 	url = https://github.com/NI57721/vim-socrates
+[submodule "vim/bundle/vim-markdown-unwrap"]
+	path = vim/bundle/vim-markdown-unwrap
+	url = https://github.com/matthew-brett/vim-markdown-unwrap
