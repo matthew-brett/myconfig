@@ -3,3 +3,5 @@
 git annex init
 git annex config --set annex.synconlyannex true
 git annex config --set annex.autocommit false
+echo "Consider: git annex config --set annex.largefiles 'largerthan=1MB'"
+echo "Or: git annex config --set annex.largefiles '(include=public/* or include=private/*)'"
